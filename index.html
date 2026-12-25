@@ -797,7 +797,7 @@
             <div id="panelAdminGEN" class="panel-admin" style="border-color:var(--gen-border);margin-top:20px;">
                 <div class="panel-admin-header gen">📋 INFORME EJECUTIVO GENERAL CONSOLIDADO 2026</div>
                 <div class="panel-admin-body">
-                    <div class="filtro-mensual gen"><label>📅 SELECCIONAR MES:</label><input type="month" id="mesFiltroGEN" onchange="generarReporteGeneral()"><button class="btn-imprimir gen" onclick="descargarPDFGeneral()">⬇ DESCARGAR PDF</button><button class="btn-imprimir gen" style="background:#0d1b4b" onclick="descargarInformeGestion()">📝 INFORME DE GESTIÓN</button></div>
+                    <div class="filtro-mensual gen"><label>📅 SELECCIONAR MES:</label><input type="month" id="mesFiltroGEN" onchange="generarReporteGeneral()"><button class="btn-imprimir gen" onclick="descargarPDFGeneral()">⬇ DESCARGAR PDF</button><button class="btn-imprimir gen" style="background:#0d1b4b" onclick="descargarInformeGestion()">📝 INFORME DE GESTIÓN</button><button class="btn-imprimir gen" style="background:#b45309" onclick="descargarInformeAnual()">📚 INFORME ANUAL 2026 (PDF)</button></div>
                     <div id="genContenido"><div class="empty-state">📭 Seleccione un mes para generar el informe ejecutivo</div></div>
                     <button class="btn-cerrar gen" onclick="document.getElementById('panelAdminGEN').style.display='none'">✕ CERRAR</button>
                 </div>
@@ -2220,6 +2220,76 @@ async function descargarPDFGeneral() {
 
     _abrirVentanaImpresion('Informe General Consolidado 2026', html);
     setTimeout(() => toast("\u2705 Listo \u2014 guarda como PDF desde el di\u00e1logo de impresi\u00f3n"), 400);
+}
+
+async function descargarInformeAnual() {
+    const CORTE = new Date(2026, 11, 15); // en diciembre solo hasta el 15
+    const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Setiembre','Octubre','Noviembre','Diciembre'];
+    const esc = v => String(v ?? '—').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    const gs = r => `${r.grado||''} ${r.seccion||''}`.trim() || '—';
+    const MOD = [
+        { id:'aip', nom:'Aula de Innovación Pedagógica (AIP)', color:'#2348c0', cab:['Fecha','Área / Docente','Grado','Tema','Horas','Estado'], fila:r=>[r.fecha,[r.docente,r.nombre].filter(Boolean).join(' — '),gs(r),r.tema,r.estado==='NO_INGRESO'?r.horaProgramada:r.horas,r.estado==='NO_INGRESO'?'No ingresó':'Ingresó'] },
+        { id:'crt', nom:'Centro de Recursos Tecnológicos (CRT)', color:'#1e7a3a', cab:['Fecha','Tipo','Nombre','Grado','Actividad','Tema','Horas'], fila:r=>[r.fecha,r.tipo,r.docente,gs(r),r.actividad,r.tema,r.horas] },
+        { id:'atp', nom:'Atención Personalizada (ATP)', color:'#9333ea', cab:['Fecha','Tipo','Nombre','Área','Tema','Minutos'], fila:r=>[r.fecha,r.tipo,r.nombre,r.area,r.tema,r.tiempo] },
+        { id:'ait', nom:'Mantenimiento e incidencias (AIT)', color:'#db2777', cab:['Fecha','Aula','Docente','Atención','Solución','Recomendación'], fila:r=>[r.fecha,r.aula,r.docente,r.tipoAtencion,r.solucion,r.recomendacion] },
+        { id:'ae', nom:'Atención a Estudiantes (AE)', color:'#0d9488', cab:['Fecha','Área','Grado','Tema','Horas'], fila:r=>[r.fecha,r.area,gs(r),r.tema,r.horas] }
+    ];
+    toast('📄 Preparando informe anual...');
+    let snaps;
+    try { snaps = await Promise.all(MOD.map(m => db.ref('atenciones_' + m.id).once('value'))); }
+    catch (e) { toast('No se pudo leer la información. Revise su conexión.'); return; }
+
+    MOD.forEach((m, i) => {
+        m.regs = Object.values(snaps[i].val() || {}).map(r => {
+            const x = parseFechaReg({ ...r });
+            const [d, mm, a] = (x.fecha || '').split('-').map(Number);
+            x._f = new Date(a, mm - 1, d);
+            return x;
+        }).filter(x => x._f.getFullYear() === 2026 && x._f <= CORTE).sort((a, b) => a._f - b._f);
+    });
+    const todos = MOD.flatMap(m => m.regs);
+    if (!todos.length) { toast('No hay registros de 2026 para el informe'); return; }
+
+    const ini = Math.min(...todos.map(r => r._f.getMonth()));
+    const meses = MESES.map((n, i) => ({ i, n: i === 11 ? 'Diciembre (al 15)' : n })).slice(ini);
+    const delMes = (m, i) => m.regs.filter(r => r._f.getMonth() === i);
+    const periodo = `De ${MESES[ini].toLowerCase()} al 15 de diciembre de 2026`;
+    const titulo = (t, c) => `<div class="seccion-titulo"><span class="dot" style="background:${c}"></span> ${t}</div>`;
+    const [aip, , atp, ait] = MOD;
+    const noIng = aip.regs.filter(r => r.estado === 'NO_INGRESO').length;
+
+    let html = _buildHeaderHTML('INFORME ANUAL 2026', `IE N° 0148 — ${periodo}`);
+    html += _buildStatsHTML([
+        { num: todos.length, label: 'Registros totales' },
+        ...MOD.map(m => ({ num: m.regs.length, label: m.id.toUpperCase(), color: m.color }))
+    ]);
+    html += _buildStatsHTML([
+        { num: aip.regs.length - noIng, label: 'AIP: ingresaron' },
+        { num: noIng, label: 'AIP: no ingresaron' },
+        { num: atp.regs.reduce((s, r) => s + (Number(r.tiempo) || 0), 0), label: 'ATP: minutos' },
+        { num: ait.regs.filter(r => r.solucionCodigo === 'SI').length, label: 'AIT: solucionados' },
+        { num: ait.regs.filter(r => r.solucionCodigo === 'NO').length, label: 'AIT: pendientes' },
+        { num: ait.regs.filter(r => r.solucionCodigo === 'BAJA').length, label: 'AIT: de baja' }
+    ]);
+
+    const filas = meses.map(x => {
+        const c = MOD.map(m => delMes(m, x.i).length);
+        const t = c.reduce((a, b) => a + b, 0);
+        return [x.n, ...c, t || 'Sin registros'];
+    });
+    filas.push(['<b>TOTAL</b>', ...MOD.map(m => `<b>${m.regs.length}</b>`), `<b>${todos.length}</b>`]);
+    html += `<div class="seccion">${titulo('CONSOLIDADO POR MES', '#0d1b4b')}${_buildTablaHTML(['Mes','AIP','CRT','ATP','AIT','AE','Total'], filas)}</div>`;
+
+    html += _buildGraficosHTML([
+        { titulo: 'Registros por mes', config: { type: 'bar', data: { labels: meses.map(x => MESES[x.i].slice(0, 3)), datasets: MOD.map(m => ({ label: m.id.toUpperCase(), data: meses.map(x => delMes(m, x.i).length), backgroundColor: m.color })) }, options: { scales: { x: { stacked: true }, y: { stacked: true } }, plugins: { legend: { position: 'bottom' } } } } },
+        { titulo: 'Distribución por módulo', config: { type: 'doughnut', data: { labels: MOD.map(m => m.id.toUpperCase()), datasets: [{ data: MOD.map(m => m.regs.length), backgroundColor: MOD.map(m => m.color) }] }, options: { plugins: { legend: { position: 'bottom' }, datalabels: dlPct() } } } }
+    ]);
+
+    MOD.forEach(m => {
+        html += `<div class="modulo-break"></div><div class="seccion">${titulo(`${m.nom} — ${m.regs.length} registro(s)`, m.color)}${_buildTablaHTML(m.cab, m.regs.map(r => m.fila(r).map(esc)))}</div>`;
+    });
+
+    _abrirVentanaImpresion('Informe Anual 2026 — IE 0148', html);
 }
 
 async function descargarInformeGestion() {
